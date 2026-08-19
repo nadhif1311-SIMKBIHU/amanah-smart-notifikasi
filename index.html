@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#6f1832">
+  <meta name="referrer" content="no-referrer">
+  <title>Aktifkan Notifikasi — AMANAH SMART</title>
+  <style>
+    :root{--maroon:#6f1832;--maroon2:#4b0f21;--gold:#c7a14a;--cream:#fff8e8;--ink:#2c2529;--muted:#746970;--line:#eadfe3;--green:#247451;--red:#ad3545}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;font-family:Arial,Helvetica,sans-serif;background:linear-gradient(145deg,#f6f1f3,#fff8e8);color:var(--ink);display:grid;place-items:center;padding:22px}
+    .card{width:min(520px,100%);background:#fff;border:1px solid var(--line);border-radius:24px;padding:28px;box-shadow:0 20px 55px rgba(78,23,43,.14)}
+    .brand{display:flex;gap:14px;align-items:center}.bell{width:58px;height:58px;border-radius:18px;display:grid;place-items:center;background:var(--maroon);color:#fff;font-size:28px}.brand h1{font-size:21px;color:var(--maroon);margin:0 0 4px}.brand p{margin:0;color:var(--muted);font-size:12px}
+    .intro{margin:22px 0 18px;line-height:1.65;color:#554b50;font-size:14px}.status{border-radius:14px;padding:14px;margin:14px 0;background:var(--cream);border:1px solid #ead6a0;font-size:13px;line-height:1.55}.status.ok{background:#edf8f2;border-color:#bcdcca;color:#1d6144}.status.err{background:#fff0f2;border-color:#edc7ce;color:#8f2638}
+    .actions{display:grid;gap:10px;margin-top:18px}button{border:0;border-radius:12px;padding:13px 16px;font-weight:800;cursor:pointer;font-size:14px}.primary{background:var(--maroon);color:#fff}.primary:hover{background:var(--maroon2)}.secondary{background:#fff;border:1px solid var(--line);color:var(--maroon)}button:disabled{opacity:.5;cursor:not-allowed}.small{font-size:11px;color:var(--muted);line-height:1.55;margin-top:16px}.hidden{display:none!important}.loader{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:s .8s linear infinite;margin-right:7px;vertical-align:-2px}@keyframes s{to{transform:rotate(360deg)}}
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand"><div class="bell">🔔</div><div><h1>Notifikasi AMANAH SMART</h1><p>KBIHU AL AMANAH BOJONEGORO</p></div></div>
+    <p class="intro">Aktifkan notifikasi agar pengumuman penting dari KBIHU dapat muncul langsung di layar HP walaupun Portal Jamaah sedang tidak dibuka.</p>
+    <div id="status" class="status">Memeriksa kesiapan perangkat…</div>
+    <div class="actions">
+      <button id="enableBtn" class="primary" type="button">Aktifkan Notifikasi HP</button>
+      <button id="disableBtn" class="secondary hidden" type="button">Nonaktifkan di Perangkat Ini</button>
+      <button id="closeBtn" class="secondary" type="button">Kembali / Tutup</button>
+    </div>
+    <div class="small">Browser akan meminta izin notifikasi. Pilih <b>Izinkan</b>. Pengaturan ini hanya mendaftarkan perangkat untuk menerima pengumuman AMANAH SMART dan tidak memberi akses ke data Portal.</div>
+  </main>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js';
+import { getMessaging, getToken, deleteToken, isSupported } from 'https://www.gstatic.com/firebasejs/10.13.2/firebase-messaging.js';
+
+const statusEl=document.getElementById('status');
+const enableBtn=document.getElementById('enableBtn');
+const disableBtn=document.getElementById('disableBtn');
+const closeBtn=document.getElementById('closeBtn');
+const params=new URLSearchParams(location.search);
+const cfgRaw=params.get('cfg')||'';
+const returnOrigin=params.get('returnOrigin')||'*';
+const DEVICE_KEY='amanah_fcm_device_id_v1';
+const TOKEN_KEY='amanah_fcm_last_token_v1';
+let app=null,messaging=null,registration=null,config=null;
+
+function decodeBase64Url(v){
+  try{
+    const b=v.replace(/-/g,'+').replace(/_/g,'/');
+    const padded=b+'='.repeat((4-b.length%4)%4);
+    return decodeURIComponent(Array.from(atob(padded)).map(c=>'%'+c.charCodeAt(0).toString(16).padStart(2,'0')).join(''));
+  }catch(e){throw new Error('Konfigurasi notifikasi tidak dapat dibaca.');}
+}
+function setStatus(text,type='') {statusEl.textContent=text;statusEl.className='status'+(type?' '+type:'');}
+function deviceId(){let id=localStorage.getItem(DEVICE_KEY);if(!id){const raw=(crypto&&typeof crypto.randomUUID==='function')?crypto.randomUUID().replace(/-/g,''):(Date.now().toString(36)+Math.random().toString(36).slice(2));id='dev-'+raw;localStorage.setItem(DEVICE_KEY,id);}return id;}
+function browserName(){const ua=navigator.userAgent||'';if(/Edg\//.test(ua))return 'Microsoft Edge';if(/Chrome\//.test(ua))return 'Google Chrome';if(/Firefox\//.test(ua))return 'Firefox';if(/Safari\//.test(ua))return 'Safari';return 'Browser';}
+function platformName(){return (navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||'';}
+function post(type,payload={}){
+  if(!window.opener)return false;
+  let target='*';try{if(/^https?:\/\//i.test(returnOrigin))target=returnOrigin;}catch(_){target='*';}
+  window.opener.postMessage({type,...payload},target);return true;
+}
+function buttonBusy(btn,busy,text){if(!btn)return;btn.disabled=busy;if(busy){btn.dataset.old=btn.textContent;btn.innerHTML='<span class="loader"></span>'+text;}else{btn.textContent=btn.dataset.old||btn.textContent;}}
+
+async function prepare(){
+  if(!cfgRaw)throw new Error('Konfigurasi Firebase belum dikirim dari Portal.');
+  config=JSON.parse(decodeBase64Url(cfgRaw));
+  if(!config.firebaseConfig||!config.vapidKey)throw new Error('Konfigurasi Firebase belum lengkap.');
+  if(!('serviceWorker' in navigator)||!('Notification' in window))throw new Error('Browser ini belum mendukung notifikasi web. Gunakan Chrome/Edge terbaru.');
+  if(!(await isSupported()))throw new Error('Firebase Messaging belum didukung pada browser ini.');
+  app=initializeApp(config.firebaseConfig);
+  messaging=getMessaging(app);
+  registration=await navigator.serviceWorker.register('./firebase-messaging-sw.js?cfg='+encodeURIComponent(cfgRaw),{scope:'./'});
+  await registration.update().catch(()=>{});
+  const saved=localStorage.getItem(TOKEN_KEY)||'';
+  if(Notification.permission==='granted'&&saved){setStatus('Notifikasi sebelumnya sudah aktif pada perangkat ini.','ok');enableBtn.textContent='Perbarui / Aktifkan Lagi';disableBtn.classList.remove('hidden');}
+  else if(Notification.permission==='denied'){setStatus('Izin notifikasi diblokir oleh browser. Buka pengaturan situs dan ubah Notifikasi menjadi Izinkan.','err');}
+  else setStatus('Perangkat siap. Tekan “Aktifkan Notifikasi HP”, lalu pilih Izinkan saat browser meminta izin.');
+}
+
+async function enable(){
+  buttonBusy(enableBtn,true,'Mengaktifkan…');
+  try{
+    if(!messaging)await prepare();
+    const permission=await Notification.requestPermission();
+    if(permission!=='granted')throw new Error(permission==='denied'?'Izin notifikasi ditolak. Izinkan notifikasi dari pengaturan browser.':'Izin notifikasi belum diberikan.');
+    const token=await getToken(messaging,{vapidKey:config.vapidKey,serviceWorkerRegistration:registration});
+    if(!token)throw new Error('Firebase belum menghasilkan token perangkat.');
+    localStorage.setItem(TOKEN_KEY,token);
+    const sent=post('AMANAH_FCM_REGISTER',{fcmToken:token,deviceId:deviceId(),platform:platformName(),browser:browserName(),userAgent:navigator.userAgent||''});
+    if(!sent)throw new Error('Portal asal tidak ditemukan. Buka halaman ini melalui tombol di Portal Jamaah.');
+    setStatus('Notifikasi HP berhasil diaktifkan. Data perangkat sedang disimpan ke AMANAH SMART.','ok');
+    disableBtn.classList.remove('hidden');
+    setTimeout(()=>{try{window.close();}catch(_){}},1800);
+  }catch(e){setStatus(e.message||String(e),'err');post('AMANAH_FCM_ERROR',{message:e.message||String(e)});}
+  finally{buttonBusy(enableBtn,false);}
+}
+
+async function disable(){
+  buttonBusy(disableBtn,true,'Menonaktifkan…');
+  try{
+    if(!messaging)await prepare();
+    const oldToken=localStorage.getItem(TOKEN_KEY)||'';
+    try{await deleteToken(messaging);}catch(_){}
+    localStorage.removeItem(TOKEN_KEY);
+    post('AMANAH_FCM_UNREGISTER',{fcmToken:oldToken,deviceId:deviceId(),platform:platformName(),browser:browserName(),userAgent:navigator.userAgent||''});
+    setStatus('Notifikasi pada perangkat ini sudah dinonaktifkan.','ok');disableBtn.classList.add('hidden');enableBtn.textContent='Aktifkan Notifikasi HP';
+    setTimeout(()=>{try{window.close();}catch(_){}},1600);
+  }catch(e){setStatus(e.message||String(e),'err');}
+  finally{buttonBusy(disableBtn,false);}
+}
+
+enableBtn.addEventListener('click',enable);
+disableBtn.addEventListener('click',disable);
+closeBtn.addEventListener('click',()=>{try{window.close();}catch(_){} if(!window.closed)history.back();});
+prepare().catch(e=>{setStatus(e.message||String(e),'err');enableBtn.disabled=true;});
+</script>
+</body>
+</html>
